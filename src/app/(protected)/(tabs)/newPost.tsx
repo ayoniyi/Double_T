@@ -7,6 +7,7 @@ import {
   TextInput,
   Platform,
   KeyboardAvoidingView,
+  Alert,
 } from 'react-native';
 import {
   CameraView,
@@ -21,8 +22,13 @@ import { router } from 'expo-router';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
+import { useMutation } from '@tanstack/react-query';
+import { useAuthStore } from '@/stores/useAuthStore';
+import * as FileSystem from 'expo-file-system';
+import { createPost, uploadVideoToStorage } from '@/services/posts';
 
 export default function NewPost() {
+  const user = useAuthStore((state) => state.user);
   const [facing, setFacing] = useState<CameraType>('back');
 
   const [permission, requestPermission] = useCameraPermissions();
@@ -34,9 +40,41 @@ export default function NewPost() {
 
   const cameraRef = useRef<CameraView | null>(null);
 
+  //console.log('videooo', video);
+
+  const { mutate: createNewPost, isPending } = useMutation({
+    mutationFn: async ({ video, description }: { video: string; description: string }) => {
+      const fileExtension = video.split('.').pop() || 'mp4';
+      const fileName = `${user?.id}/${Date.now()}.${fileExtension}`;
+
+      const file = new FileSystem.File(video);
+      const fileBuffer = await file.bytes();
+
+      if (user) {
+        const videoUrl = await uploadVideoToStorage({ fileName, fileExtension, fileBuffer });
+        await createPost({ video_url: videoUrl, description, user_id: user?.id as string });
+      }
+    },
+    onSuccess: () => {
+      setVideo(undefined);
+      setDescription('');
+      router.back();
+    },
+    onError: () => {
+      Alert.alert('Error', 'Something went wrong. Try again');
+    },
+  });
+
   const videoPlayer = useVideoPlayer(null, (player) => {
     player.loop = true;
   });
+
+  useEffect(() => {
+    if (video) {
+      videoPlayer.replace({ uri: video });
+      videoPlayer.play();
+    }
+  }, [video]);
 
   useEffect(() => {
     (async () => {
@@ -78,32 +116,39 @@ export default function NewPost() {
   const selectFromGallery = async () => {
     let result = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ['videos'],
-      allowsEditing: true,
-      aspect: [9, 16],
+      // allowsEditing: true,
+      // aspect: [16, 9],
       quality: 1,
     });
 
-    // if (!result.canceled) {
-    //   const uri = result.assets[0].uri;
-    //   setVideo(uri);
-    //   await videoPlayer.replaceAsync(uri);
-    //   videoPlayer.play();
-    // }
+    if (!result.canceled) {
+      const uri = result.assets[0].uri;
+
+      setVideo(uri);
+
+      // await videoPlayer.replaceAsync({ uri });
+      videoPlayer.replace(uri);
+      videoPlayer.play();
+    }
   };
 
   const dismissVideo = () => {
     setVideo(undefined);
-    videoPlayer.release();
+    // videoPlayer.release();
+    videoPlayer.pause();
   };
 
   const startRecording = async () => {
     setIsRecording(true);
     const recordedVideo = await cameraRef.current?.recordAsync();
+    setIsRecording(false);
     if (recordedVideo?.uri) {
-      const uri = recordedVideo?.uri;
-      console.log('recordedVideo', recordedVideo.uri);
-      setVideo(recordedVideo.uri);
-      await videoPlayer.replaceAsync({ uri });
+      const uri = recordedVideo.uri;
+      //console.log('recordedVideo', recordedVideo.uri);
+      // setVideo(recordedVideo.uri);
+      // await videoPlayer.replaceAsync({ uri });
+      setVideo(uri);
+      videoPlayer.replace(uri);
       videoPlayer.play();
     }
   };
@@ -113,7 +158,13 @@ export default function NewPost() {
     cameraRef.current?.stopRecording();
   };
 
-  const postVideo = () => {};
+  const postVideo = () => {
+    if (!video) {
+      Alert.alert('Error', 'No Video Selcted');
+      return;
+    }
+    createNewPost({ video, description });
+  };
 
   const renderCamera = () => {
     return (
@@ -176,6 +227,8 @@ export default function NewPost() {
       {
         video ? renderRecordedVideo() : renderCamera()
         //renderRecordedVideo()
+        //renderRecordedVideo()
+        //renderCamera()
       }
     </>
   );
@@ -225,10 +278,12 @@ const styles = StyleSheet.create({
     // width: '100%',
     // height: '100%',
     // backgroundColor: 'black',
+    backgroundColor: 'black',
   },
   video: {
-    //flex: 1,
-    aspectRatio: 9 / 16,
+    // flex: 1,
+    // aspectRatio: 9 / 16,
+    flex: 1,
   },
   input: {
     flex: 1,

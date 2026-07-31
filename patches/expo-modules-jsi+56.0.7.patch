@@ -1,0 +1,159 @@
+--- a/apple/Package.swift	1985-10-26 09:15:00
++++ b/apple/Package.swift	2026-07-29 15:27:30
+@@ -1,4 +1,4 @@
+-// swift-tools-version: 6.2
++// swift-tools-version: 6.1
+ // The swift-tools-version declares the minimum version of Swift required to build this package.
+ 
+ import PackageDescription
+--- a/apple/Sources/ExpoModulesJSI/Extensions/Task+immediate.swift	1985-10-26 09:15:00
++++ b/apple/Sources/ExpoModulesJSI/Extensions/Task+immediate.swift	2026-07-29 15:27:30
+@@ -9,11 +9,8 @@
+     priority: TaskPriority? = nil,
+     @_inheritActorContext @_implicitSelfCapture operation: sending @escaping @isolated(any) () async throws -> Success
+   ) -> Task<Success, any Error> {
+-    if #available(macOS 26.0, iOS 26.0, watchOS 26.0, tvOS 26.0, *) {
+-      return Task.immediate(name: name, priority: priority, operation: operation)
+-    } else {
+-      // In the polyfill always use the highest priority and hope it executes earlier.
+-      return Task(name: name, priority: .high, operation: operation)
+-    }
++    // Swift 6.1 polyfill: Task.immediate and Task(name:priority:operation:) are Swift 6.2+ only.
++    // Use the highest priority to approximate immediate execution.
++    return Task(priority: priority ?? .high, operation: operation)
+   }
+ }
+--- a/apple/Sources/ExpoModulesJSI/Runtime/JavaScriptRuntime.swift	1985-10-26 09:15:00
++++ b/apple/Sources/ExpoModulesJSI/Runtime/JavaScriptRuntime.swift	2026-07-29 15:27:30
+@@ -67,7 +67,7 @@
+   internal init(_ runtime: facebook.jsi.Runtime) {
+     self.runtimePointee = runtime
+     self.pointee = expo.iruntime(runtime)
+-    self.scheduler = expo.RuntimeScheduler()
++    self.scheduler = expo.makeRuntimeScheduler()
+   }
+ 
+   /**
+@@ -78,7 +78,7 @@
+     let runtime = expo.createHermesRuntime()
+     self.runtimePointee = runtime
+     self.pointee = expo.iruntime(runtime)
+-    self.scheduler = expo.RuntimeScheduler()
++    self.scheduler = expo.makeRuntimeScheduler()
+   }
+ 
+   /**
+@@ -90,7 +90,7 @@
+     let runtime = unsafeBitCast(unsafePointer, to: facebook.jsi.Runtime.self)
+     self.runtimePointee = runtime
+     self.pointee = expo.iruntime(runtime)
+-    self.scheduler = expo.RuntimeScheduler()
++    self.scheduler = expo.makeRuntimeScheduler()
+   }
+ 
+   /**
+@@ -113,7 +113,7 @@
+     let fn = unsafeBitCast(dispatch, to: expo.RuntimeScheduler.ScheduleFn.self)
+     self.runtimePointee = runtime
+     self.pointee = expo.iruntime(runtime)
+-    self.scheduler = expo.RuntimeScheduler(scheduler, fn)
++    self.scheduler = expo.makeRuntimeScheduler(scheduler, fn)
+   }
+ 
+   /**
+@@ -224,7 +224,7 @@
+ 
+       for propertyName in propertyNames {
+         let propNameId = facebook.jsi.PropNameID.forUtf8(runtime.pointee, std.string(propertyName))
+-        vector.push_back(consuming: propNameId)
++        vector.push_back(propNameId)
+       }
+       return vector
+     }
+@@ -356,7 +356,7 @@
+    */
+   public typealias AsyncFunctionClosure = @JavaScriptActor (
+     _ this: JavaScriptValue,
+-    _ arguments: consuming JavaScriptValuesBuffer,
++    _ arguments: consuming JavaScriptValuesBuffer
+   ) async throws -> JavaScriptValue
+ 
+   /**
+@@ -662,7 +662,7 @@
+     Unmanaged<HostFunctionContext>.fromOpaque(context).release()
+   }
+ 
+-  return expo.HostFunctionClosure(context, call, deallocate)
++  return expo.makeHostFunctionClosure(context, call, deallocate)
+ }
+ 
+ // MARK: - Errors
+--- a/apple/Sources/ExpoModulesJSI/Runtime/JavaScriptNativeState.swift	1985-10-26 09:15:00
++++ b/apple/Sources/ExpoModulesJSI/Runtime/JavaScriptNativeState.swift	2026-07-29 15:27:30
+@@ -40,7 +40,7 @@
+     }
+ 
+     // Create a native state in C++ that stores an opaque pointer to `self`.
+-    self.pointee = expo.NativeState(ptr, deallocate)
++    self.pointee = expo.makeNativeState(ptr, deallocate)
+   }
+ 
+   /**
+--- a/apple/Sources/ExpoModulesJSI-Cxx/include/NativeState.h	1985-10-26 09:15:00
++++ b/apple/Sources/ExpoModulesJSI-Cxx/include/NativeState.h	2026-07-29 15:31:41
+@@ -25,4 +25,14 @@
+ 
+ } SWIFT_IMMORTAL_REFERENCE; // class NativeState
+ 
++/**
++ * Swift 6.1 C++ interop workaround: SWIFT_IMMORTAL_REFERENCE classes cannot
++ * have their constructors called directly from Swift 6.1. Use a free factory.
++ */
++inline NativeState *makeNativeState(
++    RetainedSwiftPointer::Context context,
++    RetainedSwiftPointer::Deallocator deallocator) {
++  return new NativeState(context, deallocator);
++}
++
+ } // namespace expo
+--- a/apple/Sources/ExpoModulesJSI-Cxx/include/HostFunctionClosure.h	1985-10-26 09:15:00
++++ b/apple/Sources/ExpoModulesJSI-Cxx/include/HostFunctionClosure.h	2026-07-29 15:31:55
+@@ -32,4 +32,15 @@
+ 
+ } SWIFT_IMMORTAL_REFERENCE; // class HostFunctionClosure
+ 
++/**
++ * Swift 6.1 C++ interop workaround: SWIFT_IMMORTAL_REFERENCE classes cannot
++ * have their constructors called directly from Swift 6.1. Use a free factory.
++ */
++inline HostFunctionClosure *makeHostFunctionClosure(
++    RetainedSwiftPointer::Context context,
++    HostFunctionClosure::Closure *_Nonnull closure,
++    RetainedSwiftPointer::Deallocator deallocator) {
++  return new HostFunctionClosure(context, closure, deallocator);
++}
++
+ } // namespace expo
+--- a/apple/Sources/ExpoModulesJSI-Cxx/include/RuntimeScheduler.h	1985-10-26 09:15:00
++++ b/apple/Sources/ExpoModulesJSI-Cxx/include/RuntimeScheduler.h	2026-07-29 15:31:19
+@@ -88,6 +88,20 @@
+   }
+ } SWIFT_SHARED_REFERENCE(retainRuntimeScheduler, releaseRuntimeScheduler);
+ 
++/**
++ * Swift 6.1 C++ interop workaround: SWIFT_SHARED_REFERENCE classes cannot
++ * have their constructors called directly from Swift 6.1. Use free factories.
++ */
++inline RuntimeScheduler *makeRuntimeScheduler() {
++  return new RuntimeScheduler();
++}
++
++inline RuntimeScheduler *makeRuntimeScheduler(
++    void *scheduler,
++    RuntimeScheduler::ScheduleFn fn) {
++  return new RuntimeScheduler(scheduler, fn);
++}
++
+ } // namespace expo
+ 
+ /** Retains the RuntimeScheduler, called by Swift's ARC. */

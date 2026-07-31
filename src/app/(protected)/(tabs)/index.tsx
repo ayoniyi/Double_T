@@ -1,9 +1,19 @@
 import PostListItem from '@/components/PostListItem';
-import { Dimensions, FlatList, StyleSheet, Text, View, ViewToken } from 'react-native';
-import posts from '@assets/data/posts.json';
+import {
+  ActivityIndicator,
+  Dimensions,
+  FlatList,
+  StyleSheet,
+  Text,
+  View,
+  ViewToken,
+} from 'react-native';
+//import posts from '@assets/data/posts.json';
 import { useRef, useState } from 'react';
 import { Ionicons, MaterialIcons } from '@expo/vector-icons';
 import FeedTab from '@/components/GenericComponent/FeedTab';
+import { useQuery } from '@tanstack/react-query';
+import { fetchPosts } from '@/services/posts';
 
 const TABS = {
   EXPLORE: 'Explore',
@@ -16,11 +26,42 @@ export default function Index() {
   const [currentIndex, setCurrentIndex] = useState(0);
   const [activeTab, setActiveTab] = useState(TABS.FOR_YOU);
 
+  const { data, isLoading, error } = useQuery({
+    queryKey: ['posts'],
+    queryFn: fetchPosts,
+  });
+
   const onViewableItemsChanged = useRef(({ viewableItems }: { viewableItems: ViewToken[] }) => {
     if (viewableItems.length > 0) {
       setCurrentIndex(viewableItems[0].index ?? 0);
     }
   });
+
+  if (isLoading) {
+    return (
+      <ActivityIndicator
+        size={'large'}
+        style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}
+      />
+    );
+  }
+
+  if (error) {
+    return (
+      <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
+        <Text
+          style={{
+            color: '#fff',
+            fontWeight: 'bold',
+            textAlign: 'center',
+            fontSize: 18,
+          }}
+        >
+          Error: {error.message}
+        </Text>
+      </View>
+    );
+  }
 
   return (
     <View
@@ -40,7 +81,7 @@ export default function Index() {
       </View>
 
       <FlatList
-        data={posts}
+        data={data || []}
         renderItem={({ item, index }) => (
           <PostListItem postItem={item} isActive={index === currentIndex} />
         )}
